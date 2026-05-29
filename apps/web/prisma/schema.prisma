@@ -1,0 +1,242 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  DRIVER
+  ADMIN
+  SUPER_ADMIN
+}
+
+enum ViolationType {
+  NO_SEATBELT
+  PHONE_USE
+}
+
+enum ViolationStatus {
+  UNPAID
+  PAID
+  UNDER_REVIEW
+  DISMISSED
+  UNREGISTERED_VEHICLE
+}
+
+enum PaymentProvider {
+  SIMULATED
+}
+
+model User {
+  id            String   @id @default(cuid())
+  role          UserRole @default(DRIVER)
+
+  nin           String?  @unique
+  fullName      String?
+  wilayaCode    Int?
+  dateOfBirth   DateTime?
+
+  email         String?  @unique
+  phone         String?  @unique
+  passwordHash  String?
+  isActive      Boolean  @default(true)
+
+  vehicles      Vehicle[]
+  violations    Violation[]        @relation("DriverViolations")
+  reviewedViolations Violation[]   @relation("ReviewedViolations")
+  adminActions  ViolationAction[]  @relation("AdminActions")
+  resolvedDetections DetectionIngest[] @relation("ResolvedDetections")
+  refreshTokens RefreshToken[]
+  auditEvents   AuditEvent[]
+
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([role])
+  @@index([wilayaCode])
+}
+
+model Vehicle {
+  id              String  @id @default(cuid())
+  userId          String
+  user            User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  plateRaw        String
+  plateNormalized String
+
+  isPrimary       Boolean @default(false)
+  isActive        Boolean @default(true)
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([plateNormalized])
+  @@index([userId])
+  @@index([plateNormalized])
+}
+
+model Camera {
+  id          String  @id
+  name        String?
+  wilayaCode  Int?
+  zone        String?
+  latitude    Float?
+  longitude   Float?
+  isActive    Boolean @default(true)
+
+  detections  DetectionIngest[]
+  violations  Violation[]
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([wilayaCode])
+  @@index([zone])
+}
+
+model Violation {
+  id                String          @id @default(cuid())
+
+  driverId          String?
+  driver            User?           @relation("DriverViolations", fields: [driverId], references: [id], onDelete: SetNull)
+
+  plateRaw          String
+  plateNormalized   String
+  plateWilayaCode   Int?
+
+  violationType     ViolationType
+  confidence        Float
+  occurredAt        DateTime
+
+  cameraId          String?
+  camera            Camera?         @relation(fields: [cameraId], references: [id], onDelete: SetNull)
+
+  evidencePath      String          // Supabase Storage object path
+  evidenceSha256    String?
+  modelVersion      String?
+
+  status            ViolationStatus @default(UNPAID)
+  penaltyDzd        Int
+
+  reviewedByAdminId String?
+  reviewedByAdmin   User?           @relation("ReviewedViolations", fields: [reviewedByAdminId], references: [id], onDelete: SetNull)
+
+  ingestId          String?
+  ingest            DetectionIngest? @relation("IngestViolations", fields: [ingestId], references: [id], onDelete: SetNull)
+
+  actions           ViolationAction[]
+  payments          Payment[]
+
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([driverId, occurredAt])
+  @@index([plateNormalized, occurredAt])
+  @@index([status, occurredAt])
+  @@index([violationType, occurredAt])
+  @@index([cameraId, occurredAt])
+}
+
+model DetectionIngest {
+  id               String        @id @default(cuid())
+
+  plateRaw         String
+  plateNormalized  String
+  violationType    ViolationType
+  confidence       Float
+  timestamp        DateTime
+
+  cameraId         String?
+  camera           Camera?       @relation(fields: [cameraId], references: [id], onDelete: SetNull)
+
+  evidencePath     String
+  modelVersion     String?
+
+  resolvedDriverId String?
+  resolvedDriver   User?         @relation("ResolvedDetections", fields: [resolvedDriverId], references: [id], onDelete: SetNull)
+  resolutionNote   String?
+
+  violations       Violation[]   @relation("IngestViolations")
+
+  createdAt        DateTime @default(now())
+
+  @@index([plateNormalized, timestamp])
+  @@index([cameraId, timestamp])
+}
+
+model ViolationAction {
+  id          String          @id @default(cuid())
+  violationId String
+  violation   Violation       @relation(fields: [violationId], references: [id], onDelete: Cascade)
+
+  adminId     String?
+  admin       User?           @relation("AdminActions", fields: [adminId], references: [id], onDelete: SetNull)
+
+  fromStatus  ViolationStatus?
+  toStatus    ViolationStatus?
+  reason      String?
+  note        String?
+
+  createdAt   DateTime @default(now())
+
+  @@index([violationId, createdAt])
+  @@index([adminId, createdAt])
+}
+
+model Payment {
+  id          String @id @default(cuid())
+  violationId String
+  violation   Violation @relation(fields: [violationId], references: [id], onDelete: Cascade)
+
+  amountDzd   Int
+  provider    PaymentProvider @default(SIMULATED)
+  reference   String? @unique
+  paidAt      DateTime?
+  status      String
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([violationId])
+  @@index([paidAt])
+}
+
+model RefreshToken {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  tokenHash String   @unique
+  revokedAt DateTime?
+  expiresAt DateTime
+  userAgent String?
+  ip        String?
+
+  createdAt DateTime @default(now())
+
+  @@index([userId, expiresAt])
+}
+
+model AuditEvent {
+  id        String   @id @default(cuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  action    String
+  entity    String?
+  entityId  String?
+  metadata  Json?
+
+  ip        String?
+  userAgent String?
+
+  createdAt DateTime @default(now())
+
+  @@index([action, createdAt])
+  @@index([entity, entityId])
+  @@index([userId, createdAt])
+}
+

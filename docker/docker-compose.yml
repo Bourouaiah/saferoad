@@ -1,0 +1,17 @@
+services:
+  db:
+    image: postgres:16
+    container_name: saferoad-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: saferoad
+      POSTGRES_PASSWORD: saferoad
+      POSTGRES_DB: saferoad
+    ports:
+      - "54322:5432"
+    volumes:
+      - saferoad_pgdata:/var/lib/postgresql/data
+
+volumes:
+  saferoad_pgdata:
+
